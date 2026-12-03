@@ -117,3 +117,31 @@ verifyEqual(tc, scans{k}.table_source, "noaa_sheet");
 verifyEqual(tc, scans{k}.cuts.rate_deg_s(1), 21.18);
 verifyEqual(tc, string(scans{k}.options.insert_rule), "roc");
 end
+
+function testRev4ModeSet(tc)
+% set="rev4": the sheet-held modes (rev3, same labels and tables) plus the
+% Level II extras: every decoded Doppler rate, and the Level II batch and
+% SPP tables of the sheet VCPs ("L2", "L2 SPP").
+c3 = vcp_mode_cases_rev1("all", set="rev3");
+c4 = vcp_mode_cases_rev1("all", set="rev4");
+l3 = cellfun(@(x) string(x.label), c3);
+l4 = cellfun(@(x) string(x.label), c4);
+verifyEqual(tc, numel(unique(l4)), numel(l4), "labels are unique");
+[tf, i] = ismember(l3, l4);
+verifyTrue(tc, all(tf), "every rev3 mode is in rev4");
+src4 = cellfun(@(x) string(x.table_source), c4(i(2:end)));
+src3 = cellfun(@(x) string(x.table_source), c3(2:end));
+verifyEqual(tc, src4, src3, "rev3 modes keep their tables");
+verifyTrue(tc, all(ismember(["VCP 212 SAILSx3 L2 AVSET 6.4", ...
+    "VCP 212 SAILSx3 MPDAx1 L2 SPP AVSET 6.4, CD 20.028", ...
+    "VCP 215 SAILSx1 AVSET 6.4, CD 14.458", "VCP 35 SAILSx1 L2 SPP, CD 18.446", ...
+    "VCP 34 SAILSx1 L2"], l4)));
+verifyFalse(tc, any(startsWith(l4, ["VCP 12 ", "VCP 31", "VCP 32", "VCP 112"]) & contains(l4, " L2")), ...
+    "Level II is already the only table for VCPs the sheet does not cover");
+verifyFalse(tc, any(contains(l4, " SPP") & ~contains(l4, " L2 SPP")), "SPP choice only on Level II tables");
+[scans, names] = nexrad_mode_scans_rev1("all", set="rev4");
+verifyEqual(tc, names, l4(2:end));
+k = find(names == "VCP 212 SAILSx3 L2 AVSET 6.4", 1);
+verifyEqual(tc, scans{k}.table_source, "level2");
+verifyEqual(tc, scans{k}.cuts.rate_deg_s(1), 21.149);
+end

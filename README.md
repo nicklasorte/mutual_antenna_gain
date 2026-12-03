@@ -76,6 +76,6 @@ The four test files hold 152 tests and cover 2,562 of 2,564 lines (MATLAB code c
 | `gain_dist_table_rev1.m`, `mag_pair_cdf_rev1.m`, `nexrad_mode_scans_rev1.m` | Two-step MAG: exact gain distribution of each antenna by takeoff angle and scan mode (run once), then any pair's CDF by convolution, without a Monte Carlo run per pair |
 | `nexrad_worst_case_slice_rev1.m`, `asr11_worst_case_slice_rev1.m`, `asr9_worst_case_slice_rev1.m`, `statgain_worst_case_slice_rev1.m` | Self-contained worst-case horizontal slices (beam peak on the horizon) for coordination zones; `report_figures_patterns_rev1.m` writes the antenna patterns working paper figures |
 | `report_vcp_modes_rev2.m` | MAG change from the rev2 WSR-88D mode set (Add MPDA, SPP, ROC SAILS rule) and the low-cut fix; see `docs/nexrad_vcp_update_plan_rev3.md` |
-| `report_vcp_modes_rev3.m` | MAG change from holding the WSR-88D modes to the NOAA VCP detail sample set (`table_source="noaa_sheet"`, `data/noaa_vcp_sheet_*_rev1.csv`); see `docs/nexrad_vcp_update_plan_rev4.md` |
+| `report_vcp_modes_rev3.m` | MAG change from holding the WSR-88D modes to the NOAA VCP detail sample set, alone (rev3) and with the Level II extras (rev4) (`table_source="noaa_sheet"`, `data/noaa_vcp_sheet_*_rev1.csv`); see `docs/nexrad_vcp_update_plan_rev4.md` |
 | `crosscheck_csharp_rev1.m` | Comparison with the C# reference code of the 2.7 GHz project |
 | `test_*.m` | Tests |
