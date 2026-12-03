@@ -7,7 +7,8 @@ function [scans, names] = nexrad_mode_scans_rev1(avset, opts)
 %   paper's 3 rpm horizon scan with F.1245 patterns) is not a VCP and is
 %   left out.
 %
-%   nexrad_mode_scans_rev1(avset, set="rev2") uses the extended mode set
+%   nexrad_mode_scans_rev1(avset, set="rev2") uses the extended mode set,
+%   and set="rev3" the same options on the NOAA sheet's cut tables
 %   (vcp_mode_cases_rev1).
 %
 %   [scans, names] = nexrad_mode_scans_rev1("lowest") returns the 74 modes
@@ -39,9 +40,9 @@ names = strings(1, numel(c));
 for k = 1:numel(c)
     s = c{k};
     extra = {};
-    for f = ["mpda", "waveform_set", "insert_rule"]
+    for f = ["mpda", "waveform_set", "insert_rule", "table_source"]
         if isfield(s, f)
-            extra = [extra, {f, s.(f)}]; %#ok<AGROW> three fields at most
+            extra = [extra, {f, s.(f)}]; %#ok<AGROW> four fields at most
         end
     end
     nv = [{"sails", s.sails, "mrle", s.mrle, "avset_top_deg", s.avset_top_deg, ...

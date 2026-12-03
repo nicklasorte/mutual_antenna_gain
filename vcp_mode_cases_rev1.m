@@ -23,6 +23,15 @@ function c = vcp_mode_cases_rev1(avset, opts)
 %     - SAILS and MRLE placed with the ROC rule (insert_rule "roc")
 %   set="rev1" (default) is the 216/74-mode set used through Rev 18.
 %
+%   c = vcp_mode_cases_rev1(avset, set="rev3") holds to the NOAA VCP
+%   detail sample set (nexrad_vcp_rev1, table_source="noaa_sheet"): the
+%   rev2 set, with the sheet's cut tables for VCPs 34, 35, 212 and 215
+%   (215 to 6.4 deg). The sheet fixes the waveforms (SPP at 1.8-6.4 deg for
+%   35, 212 and 215), so there is no batch/SPP choice. Split-cut Doppler
+%   rates: the sheet's value plus 12.524 and 20.028 deg/s, leaving out any
+%   within 0.05 deg/s of the sheet's value (20.028 against the sheet's
+%   20.00 for 212 and 215).
+%
 %   The limits come from the VCP table (nexrad_vcp_rev1, scan.limits). The
 %   ROC VCP Info Sheet says AVSET is compatible with SAILS and MRLE, and
 %   SAILS and MRLE cannot be combined. AVSET at its lowest termination
@@ -43,9 +52,14 @@ function c = vcp_mode_cases_rev1(avset, opts)
 
 arguments
     avset (1, 1) string {mustBeMember(avset, ["all", "lowest"])} = "all"
-    opts.set (1, 1) string {mustBeMember(opts.set, ["rev1", "rev2"])} = "rev1"
+    opts.set (1, 1) string {mustBeMember(opts.set, ["rev1", "rev2", "rev3"])} = "rev1"
 end
-rev2 = opts.set == "rev2";
+rev3 = opts.set == "rev3";
+rev2 = opts.set == "rev2" || rev3;          % rev3 = rev2 options on the sheet tables
+src = "level2";
+if rev3
+    src = "noaa_sheet";
+end
 c = {};
 c{end+1} = struct("label", "Paper: F.1245, 3 rpm, horizon", "nexrad_scan", "constant", ...
     "nexrad_pattern", "f1245", "asr_pattern", "f1245");
@@ -53,7 +67,7 @@ vcp_list = [35 31 32 34 215 212 12 112];
 cd_slow = 12.524;
 cd_fast = 20.028;     % fastest decoded split-cut Doppler rate (KDMX, KNQA; red team RT-21)
 for vcp = vcp_list
-    s0 = nexrad_vcp_rev1(vcp);
+    s0 = nexrad_vcp_rev1(vcp, table_source=src);
     lim = s0.limits;
     adapt = struct("label", "", "sails", 0, "mrle", 0);          % SAILS or MRLE (or neither)
     for k = 1:lim.sails
@@ -77,7 +91,8 @@ for vcp = vcp_list
     cd_default = s0.cuts.rate_deg_s(find(s0.cuts.waveform == "CD", 1));
     if rev2
         if lim.cd_rate && vcp ~= 12
-            cds = [{[]}, num2cell(setdiff([cd_slow cd_fast], cd_default))];
+            alt = [cd_slow cd_fast];
+            cds = [{[]}, num2cell(alt(abs(alt - cd_default) > 0.05))];
         end
     elseif lim.cd_rate && abs(cd_default - cd_slow) > 1e-9
         cds = {[], cd_slow};
@@ -89,7 +104,7 @@ for vcp = vcp_list
         if lim.mpda
             mpdas = [0 1 2];
         end
-        if lim.spp
+        if lim.spp && ~rev3
             wsets = ["batch" "spp"];
         end
         rule = "roc";
@@ -118,6 +133,9 @@ for vcp = vcp_list
                             cs.mpda = mp;
                             cs.waveform_set = w;
                             cs.insert_rule = rule;
+                        end
+                        if rev3
+                            cs.table_source = src;
                         end
                         c{end+1} = cs; %#ok<AGROW>
                     end

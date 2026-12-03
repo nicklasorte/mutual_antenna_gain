@@ -132,6 +132,27 @@ function scan = nexrad_vcp_rev1(vcp, opts)
 %                    212 and 215; tables decoded from KFSX 2026-01-25
 %                    15:07Z (VCP 35), KCXX 2026-05-06 22:00Z (VCP 212) and
 %                    KCXX 2026-06-18 01:00Z (VCP 215).
+%     table_source   "level2" (default): the decoded Level II tables below |
+%                    "noaa_sheet": the NOAA WSR-88D VCP detail sample set
+%                    [NOAA_SHEET] for the VCPs it covers: VCP 34 (page 1),
+%                    35 (page 2), 212 (page 3) and 215 up to 6.4 deg (page
+%                    5, printed as VCP 212; its CS rates, pulse counts,
+%                    SAILSx1 and 6.4 deg AVSET stop match VCP 215). Rates
+%                    and waveforms are the sheet's (STP is SPP; CD/WO is
+%                    CDX; BATCH is B). VCP 215 above 6.4 deg and VCPs 12,
+%                    31, 32 and 112 keep the Level II tables;
+%                    scan.table_source says which ("noaa_sheet",
+%                    "noaa_sheet+level2" or "level2"). The sheet fixes the
+%                    waveforms, so waveform_set="spp" is an error with it.
+%                    With insert_rule="roc", the sheet's rates reproduce
+%                    every printed SAILS sequence, scan time, SAILS update
+%                    time and total (test_vcp_noaa_sheet_rev1).
+%
+%   [NOAA_SHEET] NOAA, "NEXRAD WSR-88D VCP Detail" sample set (five pages:
+%     PRF sets A, C, E and SPRT; VCP 34; VCP 35; VCP 212; VCP 212/215),
+%     supplied by NOAA, December 2026. Transcribed to
+%     data/noaa_vcp_sheet_rev1.csv (cuts), data/noaa_vcp_sheet_meta_rev1.csv
+%     (SAILS update times, totals, notes) and data/noaa_vcp_sheet_prf_rev1.csv.
 %
 %   Source of the cut tables: VCP messages (Message Type 5) in operational
 %   Level II files (NOAA NEXRAD Level II on AWS, unidata-nexrad-level2),
@@ -175,7 +196,8 @@ function scan = nexrad_vcp_rev1(vcp, opts)
 %     .use            ROC use of the VCP
 %     .pulse_width    "short" | "long"
 %     .limits         struct: sails (most rescans), mrle, avset, cd_rate
-%     .source_file    Level II file the table was decoded from
+%     .source_file    Level II file or sheet page the table came from
+%     .table_source   "level2" | "noaa_sheet" | "noaa_sheet+level2"
 %     .cuts           table: cut, el_deg, waveform, rate_deg_s, dur_s, kind
 %                     ("base" | "sails" | "mrle" | "low_el")
 %     .volume_s       volume time (s)
@@ -204,6 +226,7 @@ arguments
     opts.mpda (1,1) double {mustBeMember(opts.mpda, [0 1 2])} = 0
     opts.mpda_cd_deg_s (1,2) double {mustBePositive, mustBeLessThanOrEqual(opts.mpda_cd_deg_s, 36)} = [20.028 14.458]
     opts.waveform_set (1,1) string {mustBeMember(opts.waveform_set, ["batch", "spp"])} = "batch"
+    opts.table_source (1,1) string {mustBeMember(opts.table_source, ["level2", "noaa_sheet"])} = "level2"
 end
 if isnan(opts.avset_top_deg) || opts.avset_top_deg == -Inf
     error("radar_coupling:vcpAvset", "avset_top_deg must be a number or Inf (got %g).", opts.avset_top_deg);
@@ -216,7 +239,10 @@ if ~isempty(opts.prev_avset_top_deg) && opts.insert_rule ~= "roc"
     error("radar_coupling:vcpPrevAvset", "prev_avset_top_deg is used only with insert_rule=""roc"".");
 end
 
-[cuts, lim] = vcp_table(vcp, opts.waveform_set);
+if opts.table_source == "noaa_sheet" && opts.waveform_set == "spp"
+    error("radar_coupling:vcpSheet", "The NOAA sheet sets the waveforms; waveform_set=""spp"" applies to the Level II tables only.");
+end
+[cuts, lim] = vcp_table(vcp, opts.waveform_set, opts.table_source);
 if opts.mpda > 0 && ~lim.mpda
     error("radar_coupling:vcpMpda", "Add MPDA is defined for VCPs 212 and 215 only (got VCP %d).", vcp);
 end
@@ -331,8 +357,9 @@ scan.n_rev = ones(height(cuts), 1);
 scan.vcp = vcp;
 scan.use = lim.use;
 scan.pulse_width = lim.pulse;
-scan.limits = rmfield(lim, ["use", "pulse", "file"]);
+scan.limits = rmfield(lim, ["use", "pulse", "file", "table_source"]);
 scan.source_file = lim.file;
+scan.table_source = lim.table_source;
 scan.cuts = cuts;
 scan.volume_s = sum(cuts.dur_s);
 scan.options = opts;
@@ -448,7 +475,7 @@ cuts = [out; cuts(prev+1:end, :)];
 end
 
 % =========================================================================
-function [cuts, lim] = vcp_table(vcp, wset)
+function [cuts, lim] = vcp_table(vcp, wset, src)
 % Base cut tables (no SAILS or MRLE), decoded from Level II VCP messages;
 % see the help text for the files. Rates in deg/s.
 lo3 = [0.5 0.5 0.9 0.9 1.3 1.3]';          % split cuts: CS then CD
@@ -537,5 +564,39 @@ if wset == "spp"
     end
     wf(7:12) = "SPP";
 end
+lim.table_source = "level2";
+if src == "noaa_sheet" && ismember(vcp, [34 35 212 215])
+    % NOAA VCP detail sample set: base cuts (SAILS rescans removed) with
+    % the sheet's rates and waveforms. The page 5 table (printed "VCP 212",
+    % taken as VCP 215) stops at 6.4 deg; VCP 215's cuts above 6.4 deg
+    % stay the Level II ones and are flagged in table_source.
+    S = noaa_sheet_table();
+    b = S(S.vcp_model == vcp & S.kind == "base", :);
+    up = el > 6.4 + 1e-9 & vcp == 215;
+    el = [b.el_deg; el(up)];
+    wf = [b.waveform_code; wf(up)];
+    r = [b.rate_deg_s; r(up)];
+    l2_file = lim.file;
+    lim.file = string(sprintf("NOAA VCP detail sample set, page %d", b.page(1)));
+    lim.table_source = "noaa_sheet";
+    if any(up)
+        lim.file = lim.file + " (to 6.4 deg); " + l2_file + " above";
+        lim.table_source = "noaa_sheet+level2";
+    end
+end
 cuts = table(el, wf, r, 'VariableNames', ["el_deg", "waveform", "rate_deg_s"]);
+end
+
+% =========================================================================
+function S = noaa_sheet_table()
+% Cut rows of the NOAA VCP detail sample set (data/noaa_vcp_sheet_rev1.csv),
+% read once per MATLAB session.
+persistent T
+if isempty(T)
+    f = fullfile(fileparts(mfilename("fullpath")), "data", "noaa_vcp_sheet_rev1.csv");
+    o = detectImportOptions(f, "TextType", "string");
+    o = setvartype(o, ["vcp_label", "waveform_printed", "waveform_code", "kind"], "string");
+    T = readtable(f, o);
+end
+S = T;
 end

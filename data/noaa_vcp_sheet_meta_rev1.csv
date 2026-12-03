@@ -1,0 +1,5 @@
+page,vcp_label,vcp_model,sails,sprt,avset,prf_set,total_scan_s,sails_update_s,note
+1,VCP 34,34,1,OFF,OFF,C,634,334,
+2,VCP 35,35,1,ON,OFF,C,502,279,STP keeps a 2:3 PRT ratio; PRF number is PRT1
+3,VCP 212,212,3,ON,ON,C,357,104;77;90,STP keeps a 2:3 PRT ratio; PRF number is PRT1
+5,VCP 212,215,1,ON,ON,C,299,158,"Printed as VCP 212; CS rates, pulse counts, SAILSx1 and AVSET stop at 6.4 deg match VCP 215 (red team review 2026-12-03); stops at 6.4 deg"
