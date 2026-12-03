@@ -78,9 +78,60 @@ function scan = nexrad_vcp_rev1(vcp, opts)
 %                    low_el_deg, a copy of the lowest group's cuts (same
 %                    waveforms and rates), at the start of the volume |
 %                    "replace": the lowest group's cuts (and their SAILS
-%                    or MRLE rescans) move to low_el_deg. Which one a site
-%                    runs is a site setting; red team A4 found up to
-%                    +3.1 dB for "add" at the worst mode.
+%                    or MRLE rescans) move to low_el_deg | "lowest": one
+%                    more elevation group at low_el_deg at the start of
+%                    the volume, the 0.5 deg group kept, and the low cut
+%                    is the lowest elevation for SAILS and MRLE (SAILS
+%                    rescans the low cut; MRLE counts groups from it).
+%                    "lowest" is what decoded Level II files show at
+%                    low-cut sites (KPAH, 0.3 deg: SAILSx3 and MRLEx4,
+%                    2024-05-26) and what ROC states (SAILS rescans
+%                    "whatever the lowest elevation is for the particular
+%                    site"); red team RT-14 (2026-12-03) found "add"
+%                    1.5 dB low at the 99.9th percentile on a 0 deg path.
+%                    "add" stays the default so existing results
+%                    reproduce.
+%     insert_rule    where SAILS and MRLE rescans go:
+%                    "time_rev1" (default): the elevation-group boundary
+%                    nearest k/(n+1) of the base volume time (the rule
+%                    used through December 2026) | "roc": the rule in the
+%                    ROC SAILS Description Document (Jan 2013), Section
+%                    3.e, extended to n rescans at equal spacing (VCP
+%                    Info Sheet: "equally spaced intervals"): each cut
+%                    lasts floor(360/rate + 0.5) s; the volume is the
+%                    previous volume (cut at prev_avset_top_deg) plus n
+%                    rescan groups, total T; rescan k goes after the
+%                    elevation whose running time, counting the k-1
+%                    rescans before it, is nearest k*T/(n+1). MRLE uses
+%                    the same rule with its rescan group. Red team RT-13
+%                    (2026-12-03): "roc" matches the four sample-set
+%                    pages, 435 of 435 decoded VCP 34 and 35 SAILS
+%                    volumes, and the decoded VCP 212 SAILS and MRLE
+%                    sequences given the previous volume's termination;
+%                    "time_rev1" matches 16 of 435.
+%     prev_avset_top_deg  termination of the previous volume, which the
+%                    "roc" rule uses to place rescans (default: the same as
+%                    avset_top_deg, the steady state). If the rescans it
+%                    places do not all fit before this volume's last
+%                    elevation group, they are placed again with this
+%                    volume's termination (ROC Section 3.e.ii).
+%     mpda           Add MPDA (VCP Info Sheet "D+"): the lowest 1 or 2
+%                    elevations get two Doppler cuts, run after the
+%                    surveillance cut (default 0). VCPs 212 and 215; works
+%                    with SAILS, MRLE and AVSET. SAILS and MRLE repeat the
+%                    whole group. With a "lowest" low cut, the low cut is
+%                    the first MPDA elevation (KBUF 2025-06-05).
+%     mpda_cd_deg_s  rates of the two MPDA Doppler cuts (default
+%                    [20.028 14.458] deg/s, decoded at KNQA 2025-02-16
+%                    (VCP 212) and KMLB 2025-10-20 (VCP 215)).
+%     waveform_set   "batch" (default): the 1.8-6.4 deg cuts use the batch
+%                    waveform, as decoded | "spp": staggered pulse pair
+%                    (SPP) cuts, which some sites run from 2026 (15
+%                    operational sites by 2026-12-02; red team RT-16).
+%                    Every SPP cut is slower than its batch cut. VCPs 35,
+%                    212 and 215; tables decoded from KFSX 2026-01-25
+%                    15:07Z (VCP 35), KCXX 2026-05-06 22:00Z (VCP 212) and
+%                    KCXX 2026-06-18 01:00Z (VCP 215).
 %
 %   Source of the cut tables: VCP messages (Message Type 5) in operational
 %   Level II files (NOAA NEXRAD Level II on AWS, unidata-nexrad-level2),
@@ -103,10 +154,17 @@ function scan = nexrad_vcp_rev1(vcp, opts)
 %   transitions are not modeled; the VCP 112 Theory and ConOps (2019)
 %   Table 3 gives 322 s for the 20-cut volume against 320 s here.
 %
-%   SAILS and MRLE inserts go at the elevation-group boundary nearest
-%   k/(n+1) of the base volume time, k = 1..n. This reproduces the decoded
-%   VCP 212 SAILSx1 sequences (KLOT, KOAX, KHGX). The RDA places the VCP
-%   112 SAILS cut one group later (after 1.8 deg, 13.6 s) than this rule.
+%   SAILS and MRLE inserts: see insert_rule. The default "time_rev1" rule
+%   reproduces the decoded VCP 212 SAILSx1 sequences (KLOT, KOAX, KHGX)
+%   only when AVSET is ignored, and misplaces VCP 34 and 35 rescans (after
+%   0.9 deg instead of 1.3 deg). Insert position does not change any time
+%   share, so it does not change MAG percentiles or envelopes, except where
+%   it decides which cuts AVSET removes. It changes time-ordered results
+%   (time series, scan clock, alignment).
+%
+%   [ROC_SAILS] NOAA ROC, "Supplemental Adaptive Intra-Volume Low-Level
+%     Scan (SAILS) Description Document," Jan 2013, Section 3.e.
+%     https://www.weather.gov/media/roc/NewScience/Supplemental_Adaptive_Intra_Volume_Low_Level_Scan_Description_Document_Final.pdf
 %
 %   scan fields:
 %     .type           "mech_rotating"
@@ -125,7 +183,7 @@ function scan = nexrad_vcp_rev1(vcp, opts)
 %
 %   Waveforms: CS contiguous surveillance, CD contiguous Doppler with
 %   range-ambiguity resolution (SZ-2), B batch, CDX contiguous Doppler
-%   without ambiguity resolution.
+%   without ambiguity resolution, SPP staggered pulse pair.
 %
 %   Example:
 %     scan = nexrad_vcp_rev1(212, sails=1);
@@ -140,10 +198,28 @@ arguments
     opts.avset_top_deg (1,1) double = Inf
     opts.cd_rate_deg_s double = []
     opts.low_el_deg double = []
-    opts.low_el_mode (1,1) string {mustBeMember(opts.low_el_mode, ["add", "replace"])} = "add"
+    opts.low_el_mode (1,1) string {mustBeMember(opts.low_el_mode, ["add", "replace", "lowest"])} = "add"
+    opts.insert_rule (1,1) string {mustBeMember(opts.insert_rule, ["time_rev1", "roc"])} = "time_rev1"
+    opts.prev_avset_top_deg double = []
+    opts.mpda (1,1) double {mustBeMember(opts.mpda, [0 1 2])} = 0
+    opts.mpda_cd_deg_s (1,2) double {mustBePositive, mustBeLessThanOrEqual(opts.mpda_cd_deg_s, 36)} = [20.028 14.458]
+    opts.waveform_set (1,1) string {mustBeMember(opts.waveform_set, ["batch", "spp"])} = "batch"
+end
+if isnan(opts.avset_top_deg) || opts.avset_top_deg == -Inf
+    error("radar_coupling:vcpAvset", "avset_top_deg must be a number or Inf (got %g).", opts.avset_top_deg);
+end
+if ~isempty(opts.prev_avset_top_deg) && (~isscalar(opts.prev_avset_top_deg) || isnan(opts.prev_avset_top_deg) ...
+        || opts.prev_avset_top_deg < 6.4)
+    error("radar_coupling:vcpAvset", "prev_avset_top_deg must be a scalar at or above 6.4 deg, or Inf.");
+end
+if ~isempty(opts.prev_avset_top_deg) && opts.insert_rule ~= "roc"
+    error("radar_coupling:vcpPrevAvset", "prev_avset_top_deg is used only with insert_rule=""roc"".");
 end
 
-[cuts, lim] = vcp_table(vcp);
+[cuts, lim] = vcp_table(vcp, opts.waveform_set);
+if opts.mpda > 0 && ~lim.mpda
+    error("radar_coupling:vcpMpda", "Add MPDA is defined for VCPs 212 and 215 only (got VCP %d).", vcp);
+end
 
 % ---- Options checks: fail loudly on combinations the RDA does not run.
 if opts.sails > lim.sails
@@ -167,34 +243,73 @@ if isfinite(opts.avset_top_deg)
     if opts.avset_top_deg < 6.4
         error("radar_coupling:vcpAvset", "AVSET terminates at or above 6.4 deg (got %.2f).", opts.avset_top_deg);
     end
+    if ~any(abs(cuts.el_deg - opts.avset_top_deg) < 1e-6)
+        error("radar_coupling:vcpAvset", "AVSET terminates at a cut elevation of VCP %d; %.3g deg is not one.", ...
+            vcp, opts.avset_top_deg);   % red team RT-19: 7.0 built the 6.4 deg scan
+    end
+end
+if ~isempty(opts.prev_avset_top_deg) && isfinite(opts.prev_avset_top_deg)
+    if ~lim.avset || ~any(abs(cuts.el_deg - opts.prev_avset_top_deg) < 1e-6)
+        error("radar_coupling:vcpAvset", "prev_avset_top_deg must be a cut elevation of VCP %d with AVSET.", vcp);
+    end
 end
 if ~isempty(opts.cd_rate_deg_s)
     if ~lim.cd_rate
         error("radar_coupling:vcpCdRate", "cd_rate_deg_s is not defined for VCP %d (no site-dependent Doppler rate found).", vcp);
     end
-    if ~isscalar(opts.cd_rate_deg_s) || opts.cd_rate_deg_s <= 0 || opts.cd_rate_deg_s > 36
+    if ~isscalar(opts.cd_rate_deg_s) || ~(opts.cd_rate_deg_s > 0 && opts.cd_rate_deg_s <= 36)   % rejects NaN (RT-19)
         error("radar_coupling:vcpCdRate", "cd_rate_deg_s must be a scalar in (0, 36] deg/s (pedestal limit 36 deg/s).");
     end
     cuts.rate_deg_s(cuts.waveform == "CD") = opts.cd_rate_deg_s;
 end
-if ~isempty(opts.low_el_deg) && (~isscalar(opts.low_el_deg) || opts.low_el_deg < -1 || opts.low_el_deg >= 0.49)
+if ~isempty(opts.low_el_deg) && (~isscalar(opts.low_el_deg) || ~(opts.low_el_deg >= -1 && opts.low_el_deg < 0.49))   % rejects NaN (RT-19)
     error("radar_coupling:vcpLowEl", "low_el_deg must be a scalar in [-1, 0.49) deg (got %s).", mat2str(opts.low_el_deg));
 end
 
-% ---- AVSET: drop the cuts above the termination elevation.
-cuts = cuts(cuts.el_deg <= opts.avset_top_deg + 1e-9, :);
+% ---- AVSET: drop the cuts above the termination elevation. The full
+% table is kept for the "roc" rule, which places rescans from the previous
+% volume's termination.
 cuts.dur_s = 360./cuts.rate_deg_s;
 cuts.kind = repmat("base", height(cuts), 1);
+full = cuts;
+cuts = cuts(cuts.el_deg <= opts.avset_top_deg + 1e-9, :);
+
+% ---- Site low cut as the lowest elevation ("lowest", red team RT-14):
+% added before the rescans, so SAILS rescans it and MRLE counts from it.
+if ~isempty(opts.low_el_deg) && opts.low_el_mode == "lowest"
+    cuts = add_low_group(cuts, opts.low_el_deg);
+    full = add_low_group(full, opts.low_el_deg);
+end
+
+% ---- Add MPDA: two Doppler cuts on the lowest mpda elevations.
+if opts.mpda > 0
+    cuts = add_mpda(cuts, opts.mpda, opts.mpda_cd_deg_s);
+    full = add_mpda(full, opts.mpda, opts.mpda_cd_deg_s);
+end
 
 % ---- SAILS (lowest elevation group) or MRLE (lowest mrle groups).
 els = unique(cuts.el_deg, "stable");
 if opts.sails > 0
-    cuts = insert_groups(cuts, cuts(cuts.el_deg == els(1), :), opts.sails, "sails");
+    n_ins = opts.sails;  n_grp = 1;  kind = "sails";
 elseif opts.mrle > 0
-    cuts = insert_groups(cuts, cuts(ismember(cuts.el_deg, els(1:opts.mrle)), :), 1, "mrle");
+    n_ins = 1;  n_grp = opts.mrle;  kind = "mrle";
+else
+    n_ins = 0;
 end
-% ---- Site lowest elevation below 0.5 deg (red team A4).
-if ~isempty(opts.low_el_deg)
+if n_ins > 0
+    grp = cuts(ismember(cuts.el_deg, els(1:n_grp)), :);
+    if opts.insert_rule == "roc"
+        prev = opts.prev_avset_top_deg;
+        if isempty(prev)
+            prev = opts.avset_top_deg;
+        end
+        cuts = insert_groups_roc(cuts, full, grp, n_ins, kind, prev);
+    else
+        cuts = insert_groups(cuts, grp, n_ins, kind);
+    end
+end
+% ---- Site lowest elevation below 0.5 deg, "add" and "replace" (red team A4).
+if ~isempty(opts.low_el_deg) && opts.low_el_mode ~= "lowest"
     low = cuts.el_deg == els(1);
     if opts.low_el_mode == "replace"
         cuts.el_deg(low) = opts.low_el_deg;
@@ -224,6 +339,90 @@ scan.options = opts;
 end
 
 % =========================================================================
+function cuts = add_mpda(cuts, n, rates)
+% Each of the lowest n elevation groups becomes CS + CD(rates(1)) +
+% CD(rates(2)), as decoded with Add MPDA (KNQA 2025-02-16, KMLB
+% 2025-10-20, KBUF 2025-06-05).
+els = unique(cuts.el_deg, "stable");
+out = cuts([], :);
+done = false(numel(els), 1);
+for i = 1:height(cuts)
+    k = find(els == cuts.el_deg(i), 1);
+    if k <= n && ~done(k) && cuts.waveform(i) == "CS"
+        g = cuts(i, :);
+        d = [g; g];
+        d.waveform(:) = "CD";
+        d.rate_deg_s = rates(:);
+        d.dur_s = 360./d.rate_deg_s;
+        out = [out; g; d]; %#ok<AGROW> two groups at most
+        done(k) = true;
+    elseif k <= n && cuts.waveform(i) == "CD"
+        continue                                 % replaced by the MPDA pair
+    else
+        out = [out; cuts(i, :)]; %#ok<AGROW> short table
+    end
+end
+cuts = out;
+end
+
+% =========================================================================
+function cuts = add_low_group(cuts, low_el)
+% A copy of the lowest group's base cuts at low_el, first in the volume.
+els = unique(cuts.el_deg, "stable");
+g = cuts(cuts.el_deg == els(1) & cuts.kind == "base", :);
+g.el_deg(:) = low_el;
+g.kind(:) = "low_el";
+cuts = [g; cuts];
+end
+
+% =========================================================================
+function cuts = insert_groups_roc(cuts, full, grp, n, kind, prev)
+% ROC SAILS rule (SAILS Description Document, Jan 2013, Section 3.e),
+% extended to n rescans at equal spacing. Positions are chosen on the
+% previous volume (full table cut at prev); if a rescan would fall at or
+% after the start of this volume's last elevation group, all rescans are
+% placed again with this volume's termination (Section 3.e.ii).
+rd = @(c) floor(360./c.rate_deg_s + 0.5);           % whole seconds, ROC 3.e.i.1
+here = unique(cuts.el_deg, "stable");
+pos_el = roc_positions(full(full.el_deg <= prev + 1e-9, :), sum(rd(grp)), n, rd);
+if numel(here) < 2 || ~all(ismember(pos_el, here(1:end-1)))
+    pos_el = roc_positions(cuts, sum(rd(grp)), n, rd);
+end
+grp.kind = repmat(string(kind), height(grp), 1);
+out = cuts([], :);
+prev_i = 0;
+last_of = @(e) find(abs(cuts.el_deg - e) < 1e-9, 1, "last");
+for e = pos_el(:)'
+    p = last_of(e);
+    out = [out; cuts(prev_i+1:p, :); grp]; %#ok<AGROW> at most 3 inserts
+    prev_i = p;
+end
+cuts = [out; cuts(prev_i+1:end, :)];
+end
+
+function pos_el = roc_positions(vol, grp_s, n, rd)
+% Elevation after which each of n rescans goes: rescan k after the group
+% boundary whose running time, plus the k-1 rescans already placed, is
+% nearest k*T/(n+1), T = volume time + n rescans (ROC 3.e.i.2-5).
+t_end = cumsum(rd(vol));
+is_bnd = [vol.el_deg(1:end-1) ~= vol.el_deg(2:end); false];
+bnd = find(is_bnd);
+if numel(bnd) < n
+    error("radar_coupling:vcpInsert", "Not enough elevation groups to place %d rescans.", n);
+end
+T = t_end(end) + n*grp_s;
+pos = zeros(n, 1);
+for k = 1:n
+    [~, i] = min(abs(t_end(bnd) + (k - 1)*grp_s - k*T/(n + 1)));
+    pos(k) = bnd(i);
+end
+if numel(unique(pos)) < n
+    error("radar_coupling:vcpInsert", "Rescans collide at one elevation boundary.");
+end
+pos_el = vol.el_deg(sort(pos));
+end
+
+% =========================================================================
 function cuts = insert_groups(cuts, grp, n, kind)
 % Insert n copies of grp at the elevation-group boundaries nearest
 % k/(n+1) of the base volume time.
@@ -249,7 +448,7 @@ cuts = [out; cuts(prev+1:end, :)];
 end
 
 % =========================================================================
-function [cuts, lim] = vcp_table(vcp)
+function [cuts, lim] = vcp_table(vcp, wset)
 % Base cut tables (no SAILS or MRLE), decoded from Level II VCP messages;
 % see the help text for the files. Rates in deg/s.
 lo3 = [0.5 0.5 0.9 0.9 1.3 1.3]';          % split cuts: CS then CD
@@ -317,6 +516,26 @@ switch vcp
     otherwise
         error("radar_coupling:badVcp", ...
             "VCP %g is not tabulated; use 12, 31, 32, 34, 35, 112, 212 or 215.", vcp);
+end
+lim.mpda = ismember(vcp, [212 215]);       % VCP Info Sheet: Add MPDA (D+)
+lim.spp = ismember(vcp, [35 212 215]);     % SPP tables decoded below
+if wset == "spp"
+    % Staggered pulse pair cuts at 1.8-6.4 deg (and the SPP file's upper
+    % cuts for VCP 212), decoded with MetPy 1.7 from Level II on AWS.
+    switch vcp
+        case 35     % KFSX20260125_150707_V06
+            r(7:12) = [14.810 17.238 16.633 17.303 17.809 17.809]';
+            lim.file = "KFSX20260125_150707_V06";
+        case 212    % KCXX20260506_220039_V06
+            r(7:17) = [24.159 25.444 27.730 26.268 25.950 25.950 28.400 28.883 28.740 28.740 28.740]';
+            lim.file = "KCXX20260506_220039_V06";
+        case 215    % KCXX20260618_010032_V06
+            r(7:12) = [15.831 19.797 18.787 20.083 19.171 20.182]';
+            lim.file = "KCXX20260618_010032_V06";
+        otherwise
+            error("radar_coupling:vcpSpp", "SPP cuts are tabulated for VCPs 35, 212 and 215 only (got VCP %d).", vcp);
+    end
+    wf(7:12) = "SPP";
 end
 cuts = table(el, wf, r, 'VariableNames', ["el_deg", "waveform", "rate_deg_s"]);
 end

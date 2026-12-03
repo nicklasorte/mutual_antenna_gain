@@ -1,4 +1,4 @@
-function c = vcp_mode_cases_rev1(avset)
+function c = vcp_mode_cases_rev1(avset, opts)
 %VCP_MODE_CASES_REV1 Case list for the WSR-88D scan-mode sweep.
 %   c = vcp_mode_cases_rev1() returns a cell array of option structs for
 %   nexrad_asr11_mag_rev1. Each struct has a label field plus the options
@@ -12,6 +12,16 @@ function c = vcp_mode_cases_rev1(avset)
 %               below the top: 216 modes
 %     "lowest"  6.4 deg only: the 74 modes of the Rev 5 study (pinned
 %               references)
+%
+%   c = vcp_mode_cases_rev1(avset, set="rev2") is the extended set from the
+%   red team review of 2026-12-03 (RT-15, RT-16, RT-17, RT-21):
+%     - Add MPDA on 0, 1 or 2 elevations for VCPs 212 and 215
+%     - batch and SPP waveform sets for VCPs 35, 212 and 215
+%     - split-cut Doppler rates: the VCP default, the slowest (12.524) and
+%       the fastest (20.028 deg/s) decoded, for VCPs 35, 212 and 215; none
+%       for VCP 12, which does not use SZ-2 and always runs 24.994 deg/s
+%     - SAILS and MRLE placed with the ROC rule (insert_rule "roc")
+%   set="rev1" (default) is the 216/74-mode set used through Rev 18.
 %
 %   The limits come from the VCP table (nexrad_vcp_rev1, scan.limits). The
 %   ROC VCP Info Sheet says AVSET is compatible with SAILS and MRLE, and
@@ -33,12 +43,15 @@ function c = vcp_mode_cases_rev1(avset)
 
 arguments
     avset (1, 1) string {mustBeMember(avset, ["all", "lowest"])} = "all"
+    opts.set (1, 1) string {mustBeMember(opts.set, ["rev1", "rev2"])} = "rev1"
 end
+rev2 = opts.set == "rev2";
 c = {};
 c{end+1} = struct("label", "Paper: F.1245, 3 rpm, horizon", "nexrad_scan", "constant", ...
     "nexrad_pattern", "f1245", "asr_pattern", "f1245");
 vcp_list = [35 31 32 34 215 212 12 112];
 cd_slow = 12.524;
+cd_fast = 20.028;     % fastest decoded split-cut Doppler rate (KDMX, KNQA; red team RT-21)
 for vcp = vcp_list
     s0 = nexrad_vcp_rev1(vcp);
     lim = s0.limits;
@@ -62,21 +75,53 @@ for vcp = vcp_list
     end
     cds = {[]};
     cd_default = s0.cuts.rate_deg_s(find(s0.cuts.waveform == "CD", 1));
-    if lim.cd_rate && abs(cd_default - cd_slow) > 1e-9
+    if rev2
+        if lim.cd_rate && vcp ~= 12
+            cds = [{[]}, num2cell(setdiff([cd_slow cd_fast], cd_default))];
+        end
+    elseif lim.cd_rate && abs(cd_default - cd_slow) > 1e-9
         cds = {[], cd_slow};
+    end
+    mpdas = 0;
+    wsets = "batch";
+    rule = "time_rev1";
+    if rev2
+        if lim.mpda
+            mpdas = [0 1 2];
+        end
+        if lim.spp
+            wsets = ["batch" "spp"];
+        end
+        rule = "roc";
     end
     for a = adapt
         for t = avs
             for d = cds
-                lab = sprintf("VCP %d%s", vcp, a.label);
-                if isfinite(t)
-                    lab = lab + sprintf(" AVSET %.1f", t);
+                for mp = mpdas
+                    for w = wsets
+                        lab = sprintf("VCP %d%s", vcp, a.label);
+                        if mp > 0
+                            lab = lab + sprintf(" MPDAx%d", mp);
+                        end
+                        if w == "spp"
+                            lab = lab + " SPP";
+                        end
+                        if isfinite(t)
+                            lab = lab + sprintf(" AVSET %.1f", t);
+                        end
+                        if ~isempty(d{1})
+                            lab = lab + sprintf(", CD %.3f", d{1});
+                        end
+                        cs = struct("label", lab, "vcp", vcp, "sails", a.sails, "mrle", a.mrle, ...
+                            "avset_top_deg", t, "cd_rate_deg_s", d{1});
+                        if rev2
+                            cs.mpda = mp;
+                            cs.waveform_set = w;
+                            cs.insert_rule = rule;
+                        end
+                        c{end+1} = cs; %#ok<AGROW>
+                    end
                 end
-                if ~isempty(d{1})
-                    lab = lab + sprintf(", CD %.3f", d{1});
-                end
-                c{end+1} = struct("label", lab, "vcp", vcp, "sails", a.sails, "mrle", a.mrle, ...
-                    "avset_top_deg", t, "cd_rate_deg_s", d{1}); %#ok<AGROW>
             end
         end
     end
