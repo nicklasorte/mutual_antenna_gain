@@ -145,3 +145,15 @@ k = find(names == "VCP 212 SAILSx3 L2 AVSET 6.4", 1);
 verifyEqual(tc, scans{k}.table_source, "level2");
 verifyEqual(tc, scans{k}.cuts.rate_deg_s(1), 21.149);
 end
+
+function testWrapperPassesVcpOptions(tc)
+% nexrad_asr11_mag_rev1 passes the rev2-rev4 VCP options to
+% nexrad_vcp_rev1, so the time series runs the mode the label names.
+o = struct("seed", 1, "n_samples", 1e3, "duration_s", 60, "n_trials", 1, "vcp", 212, "sails", 3, ...
+    "avset_top_deg", 6.4, "mpda", 1, "waveform_set", "batch", "insert_rule", "roc", "table_source", "noaa_sheet");
+w = nexrad_asr11_mag_rev1(o);
+s = nexrad_vcp_rev1(212, sails=3, avset_top_deg=6.4, mpda=1, insert_rule="roc", table_source="noaa_sheet");
+verifyEqual(tc, w.sys_nexrad.scan.rate_deg_s, s.rate_deg_s);
+verifyEqual(tc, w.sys_nexrad.scan.tilt_deg, s.tilt_deg);
+verifyEqual(tc, w.sys_nexrad.scan.table_source, "noaa_sheet");
+end
