@@ -946,7 +946,7 @@ verifyLessThan(tc, out.lobe_pairs.Properties.UserData.asr11(1), d.lobe_pairs.Pro
 end
 
 function testAtcRadarErrors(tc)
-verifyError(tc, @() quick_run(struct("atc_radar", "asr8")), "radar_coupling:badAtcRadar");
+verifyError(tc, @() quick_run(struct("atc_radar", "asr7")), "radar_coupling:badAtcRadar");
 % Remote sidelobe at or below the radar's own first sidelobe
 verifyError(tc, @() quick_run(struct("atc_radar", "asr9", "asr_remote_sl_dBi", 8)), "radar_coupling:badRemote");
 r = quick_run(struct("asr_remote_sl_dBi", 8));                  % ASR-11 first sidelobe is +9.5 dBi
