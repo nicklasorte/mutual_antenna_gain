@@ -11,6 +11,7 @@ end
 
 function testShapeAndAzimuthGrid(tc)
 fns = {@nexrad_worst_case_slice_rev1, @asr11_worst_case_slice_rev1, @asr9_worst_case_slice_rev1, ...
+    @asr8_worst_case_slice_rev1, ...
     @() statgain_worst_case_slice_rev1(45.5)};
 for k = 1:numel(fns)
     s = fns{k}();
@@ -102,8 +103,8 @@ verifyError(tc, @() asr11_worst_case_slice_rev1(tilt_deg=-2.5), "asr_worst_case_
 end
 
 function testAsrMatchesRepoModel(tc)
-cases = struct("fn", {@asr11_worst_case_slice_rev1, @asr9_worst_case_slice_rev1}, ...
-    "g", {34, 33.5}, "bw", {1.45, 1.3}, "sl", {9.5, 7.3}, "rsl", {3.5, 5.5});
+cases = struct("fn", {@asr11_worst_case_slice_rev1, @asr9_worst_case_slice_rev1, @asr8_worst_case_slice_rev1}, ...
+    "g", {34, 33.5, 33.5}, "bw", {1.45, 1.3, 1.35}, "sl", {9.5, 7.3, 8.5}, "rsl", {3.5, 5.5, 8.5});
 for c = cases
     for tilt = [0 1 2.5]
         s = c.fn(tilt_deg=tilt, step_deg=0.05);
@@ -116,6 +117,26 @@ for c = cases
         verifyEqual(tc, s(:, 2), g_repo, "AbsTol", 1e-9, func2str(c.fn) + " tilt " + tilt);
     end
 end
+end
+
+function testAsr8HandValues(tc)
+% M.1464-2 Radar A with the NTIA 13-490 -25 dB sidelobe bound.
+[s, info] = asr8_worst_case_slice_rev1(step_deg=0.01);
+g = @(a) s(abs(s(:, 1) - a) < 1e-9, 2);
+verifyEqual(tc, g(0), 33.5, "AbsTol", 1e-12, "peak on the horizon");
+verifyEqual(tc, g(90), 8.5, "AbsTol", 1e-12, "-25 dB floor");
+verifyEqual(tc, g(180), 8.5, "AbsTol", 1e-12);
+verifyEqual(tc, info.n, 1, "cosine taper for a -25 dB first sidelobe (M.1851-2 Table 9)");
+verifyEqual(tc, g(2), 33.5 - 17.51*log(2.33*2/1.35), "AbsTol", 1e-9, "peak envelope");
+verifyEqual(tc, info.floor_az_deg, 1.35/2.33*exp(25/17.51), "AbsTol", 1e-12);
+c = fzero(@(a) 20*log10(abs(cos_field(68.8, 1.35, a))) + 3, [0.1 1.3]);
+verifyEqual(tc, 2*c, 1.35*1.4334/1.45, "AbsTol", 1e-4, "3 dB width scales with the 1.35 deg input");
+end
+
+function testAsr8InPairModel(tc)
+out = nexrad_asr11_mag_rev1(struct("seed", 1, "vcp", 212, "sails", 0, "atc_radar", "asr8"));
+verifyTrue(tc, isstruct(out));
+verifyError(tc, @() nexrad_asr11_mag_rev1(struct("seed", 1, "atc_radar", "asr7")), "radar_coupling:badAtcRadar");
 end
 
 function testAsrElevationPattern(tc)

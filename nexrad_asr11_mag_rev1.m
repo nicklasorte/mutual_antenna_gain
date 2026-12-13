@@ -39,7 +39,8 @@ function out = nexrad_asr11_mag_rev1(opts)
 %                       "nssl_measured" (one KOUN measurement; the Rev 5
 %                       baseline, now a sensitivity case) | "f1245"
 %     .atc_radar        "asr11" (default, M.1464-2 Radar C) | "asr9"
-%                       (M.1464-2 Radar B). See assumptions().
+%                       (M.1464-2 Radar B) | "asr8" (M.1464-2 Radar A,
+%                       sidelobes from NTIA 13-490). See assumptions().
 %     .asr_pattern      "m1851_csc2" (default) | "f1245"
 %     .asr_tilt_deg     ASR-11 beam tilt (0, TODO: site value)
 %     .asr_rate_jitter_deg_s  ASR-11 rotation-rate variance, uniform in
@@ -416,6 +417,21 @@ switch atc
             "remote", "Radar C +3.5 dBi remote SL", ...
             "tilt", "Radar C vertical scan +2.5 to -2.5; 0 puts the beam nose on the horizon (TODO: site value)", ...
             "rate", "Radar C 75 deg/s; FI_ASR11 12.5 rpm; WP_REV3 12.5 rpm");
+    case "asr8"     % M1464 Table 1, Radar A (consistent with the ASR-8)
+        A.asr.name = "ASR-8";
+        A.asr.radar = "Radar A";
+        A.asr.g_max_dBi = 33.5;     % M1464 Radar A
+        A.asr.az_bw_deg = 1.35;     % M1464 Radar A
+        A.asr.el_bw_deg = 4.8;      % M1464 Radar A
+        A.asr.first_sl_dBi = 33.5 - 25;     % NTIA_13_490 Table C-1: sidelobes at least 25 dB down (bound)
+        A.asr.remote_sl_dBi = 33.5 - 25;    % same bound used as the floor
+        A.asr.notes = struct( ...
+            "gain", "Radar A", ...
+            "az_bw", "Radar A", ...
+            "el_bw", "Radar A", ...
+            "remote", "M1464 gives no sidelobes for Radar A; NTIA 13-490 Table C-1: at least 25 dB below the main beam (bound for first and remote)", ...
+            "tilt", "Radar C range +2.5 to -2.5 used as the model limit; 0 puts the beam nose on the horizon (TODO: site value)", ...
+            "rate", "Radar A 75 deg/s; WP_REV3 12.5 rpm");
     case "asr9"     % M1464 Table 1, Radar B
         A.asr.name = "ASR-9";
         A.asr.radar = "Radar B";
@@ -1156,8 +1172,8 @@ opts.nexrad_scan = string(opts.nexrad_scan);
 opts.nexrad_pattern = string(opts.nexrad_pattern);
 opts.asr_pattern = string(opts.asr_pattern);
 opts.atc_radar = string(opts.atc_radar);
-if ~ismember(opts.atc_radar, ["asr11", "asr9"])
-    error("radar_coupling:badAtcRadar", "opts.atc_radar must be ""asr11"" or ""asr9"".");
+if ~ismember(opts.atc_radar, ["asr11", "asr9", "asr8"])
+    error("radar_coupling:badAtcRadar", "opts.atc_radar must be ""asr11"", ""asr9"", or ""asr8"".");
 end
 if ~ismember(opts.nexrad_scan, ["vcp", "constant"])
     error("radar_coupling:badNexradScan", "opts.nexrad_scan must be ""vcp"" or ""constant"".");
