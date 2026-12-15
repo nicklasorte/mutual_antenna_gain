@@ -57,6 +57,12 @@ function R = mag_pair_cdf_rev1(T_tx, T_rx, el_tx_deg, el_rx_deg, opts)
 %                   error; slower for many tilts; tables made after
 %                   gain_slice_rev1 only)
 %     .parallel_flag 1 runs the pair groups in parfor (default 0)
+%     .chunk_groups most pair groups per parfor chunk. 0 (default):
+%                   automatic, so with parallel_flag there are at least 4
+%                   chunks per pool worker (a large run puts most angles in
+%                   one grid interval, which otherwise runs on one worker);
+%                   one chunk per interval when serial. Same results for any
+%                   value: a chunk only reuses its interval's setup.
 %     .conv_method  "fft" (default: one FFT per slice column, one inverse
 %                   FFT for every tilt pair) | "direct" (conv; same
 %                   results, kept for checks)
@@ -201,6 +207,7 @@ else
 end
 [~, ~, ch] = unique(ch);
 chunks = accumarray(ch, (1:n_g)', [], @(x) {x});
+chunks = split_chunks(chunks, chunk_limit(opts, n_g));
 keys_c = cellfun(@(x) uh(x, :), chunks, "UniformOutput", false);   % sliced for parfor
 mem_c = cellfun(@(x) members(x), chunks, "UniformOutput", false);
 G = cell(numel(chunks), 1);
@@ -240,6 +247,7 @@ end
 n_interp = 2*ismember(opts.interp, ["quantile", "upper"]);
 R.bias_dB = (4 + n_interp)*dg;                   % 2 bins per table from the slices, 1 per table from interpolation
 R.pct_list = opts.pct;
+R.n_chunks = numel(chunks);
 R.notes = [
     "Path " + T_tx.name + " (tx) -> " + T_rx.name + " (rx); M.2069-0 Annex 1 random mode (independent pointing)"
     "Envelope over " + n_mp + " mode pairs: at each gain the largest exceedance (bounds any mode mix)"
@@ -251,6 +259,40 @@ end
 end
 
 % =========================================================================
+function c = split_chunks(chunks, m)
+% Chunks of at most m groups, in order; groups stay in their interval.
+% Built-ins considered: mat2cell (needs the piece sizes, same code).
+if ~isfinite(m)
+    c = chunks;
+    return
+end
+c = cell(0, 1);
+for i = 1:numel(chunks)
+    g = chunks{i};
+    for s = 1:m:numel(g)
+        c{end + 1, 1} = g(s:min(s + m - 1, numel(g))); %#ok<AGROW> few chunks
+    end
+end
+end
+
+function m = chunk_limit(opts, n_g)
+% Groups per chunk: the option, or automatic (4 chunks per pool worker
+% when parallel; no splitting when serial).
+if opts.chunk_groups > 0
+    m = opts.chunk_groups;
+elseif opts.parallel_flag
+    p = gcp("nocreate");
+    n_w = 1;
+    if ~isempty(p)
+        n_w = p.NumWorkers;
+    end
+    m = max(1, ceil(n_g / (4 * n_w)));
+else
+    m = Inf;
+end
+end
+
+% -------------------------------------------------------------------------
 function out = run_chunk(sd_h, keys, mem, light, gl, heavy_r, L_light, wk, dg, opts)
 % Groups of one heavy-side table interval (or a single group).
 pr = [];
@@ -739,7 +781,7 @@ function opts = fill_opts(opts)
 d = struct("pct", [50 90 99 99.9 99.99 99.999], "brg_tx_deg", 0, "brg_rx_deg", 0, "tx_modes", strings(1, 0), ...
     "rx_modes", strings(1, 0), "per_mode", false, "return_curve", false, ...
     "interp", "quantile", "parallel_flag", 0, "conv_method", "fft", "el_round_deg", 0, ...
-    "pct_search", "bisect");
+    "pct_search", "bisect", "chunk_groups", 0);
 f = fieldnames(d);
 for i = 1:numel(f)
     if ~isfield(opts, f{i})
