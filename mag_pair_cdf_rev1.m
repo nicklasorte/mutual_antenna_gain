@@ -462,6 +462,7 @@ gain = (k_off + (0:L - 1)')*dg;
 n_pct = numel(opts.pct);
 q_mode = NaN(1, size(Wk, 1), n_pct);
 [q_env, worst] = deal(zeros(1, n_pct));
+curve = [];
 ok = true;
 nt = size(wk.t, 2);
 nr = size(wk.r, 2);
@@ -523,8 +524,6 @@ for j = 1:n_pct
     end
     worst(j) = m;
 end
-end
-curve = [];
 end
 
 % -------------------------------------------------------------------------
