@@ -102,6 +102,7 @@ function R = mag_pair_cdf_rev1(T_tx, T_rx, el_tx_deg, el_rx_deg, opts)
 %                   sets each envelope percentile
 %     .mode_pairs   string, the mode pairs in the envelope
 %     .mode_pct     pairs by mode pairs by percentiles (dBi), per_mode only
+%     .chunk_sizes  pairs in each chunk of work (n_chunks-by-1)
 %     .curve        pairs-by-1 cell of tables (gain_dBi, exceed_pct), when
 %                   return_curve; exceed_pct = 100*P(MAG > gain_dBi)
 %     .bias_dB      the conservative grid bias of a percentile (dB): two
@@ -257,6 +258,7 @@ n_interp = 2*ismember(opts.interp, ["quantile", "upper"]);
 R.bias_dB = (4 + n_interp)*dg;                   % 2 bins per table from the slices, 1 per table from interpolation
 R.pct_list = opts.pct;
 R.n_chunks = numel(keys_c);
+R.chunk_sizes = cellfun(@(c) sum(cellfun(@numel, c)), mem_c);   % pairs per chunk (tests: each pair once, within chunk_pairs)
 R.bisect_fast = logical(opts.bisect_fast);
 R.notes = [
     "Path " + T_tx.name + " (tx) -> " + T_rx.name + " (rx); M.2069-0 Annex 1 random mode (independent pointing)"
