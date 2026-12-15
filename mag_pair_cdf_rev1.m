@@ -46,6 +46,15 @@ function R = mag_pair_cdf_rev1(T_tx, T_rx, el_tx_deg, el_rx_deg, opts)
 %                   automatically for per_mode and return_curve). Both give
 %                   the same percentiles and worst modes except at exact
 %                   ties within round-off (1e-13 in probability)
+%     .bisect_fast  true (default): in the bisection, every mode pair's
+%                   exceedance is Wt*E*Wr' (the tilt-pair tail sums E as a
+%                   matrix) instead of one row times kron(Wr, Wt)', about
+%                   20 times fewer operations with 216 modes a side. A
+%                   bisection step uses it only when it is over 1e-10 from
+%                   the threshold (the two sums differ by under 1e-13);
+%                   otherwise the original product decides, so the
+%                   percentiles and worst modes are the same. false: always
+%                   the original product
 %     .interp       "quantile" (default) interpolates between the two
 %                   neighboring grid elevations in quantile space (no false
 %                   double peaks); "upper" takes, at each probability
@@ -57,6 +66,13 @@ function R = mag_pair_cdf_rev1(T_tx, T_rx, el_tx_deg, el_rx_deg, opts)
 %                   error; slower for many tilts; tables made after
 %                   gain_slice_rev1 only)
 %     .parallel_flag 1 runs the pair groups in parfor (default 0)
+%     .chunk_pairs  most pairs per parfor chunk. 0 (default): automatic,
+%                   so with parallel_flag there are about 4 chunks per pool
+%                   worker (a large run puts most angles in a few cells,
+%                   which otherwise run on one worker); no splitting when
+%                   serial. A large group's pairs are split across chunks;
+%                   each chunk makes that group's slices again. Same results
+%                   for any value: every pair is computed on its own.
 %     .conv_method  "fft" (default: one FFT per slice column, one inverse
 %                   FFT for every tilt pair) | "direct" (conv; same
 %                   results, kept for checks)
@@ -151,7 +167,8 @@ Wk = kron(sd_r.Wc, sd_t.Wc);                     % mode-pair weights on slice-co
 [nm_t, nm_r] = ndgrid(T_tx.mode_names(mt), T_rx.mode_names(mr));
 mode_pairs = nm_t(:) + " | " + nm_r(:);
 dg = T_tx.bin_dB;
-wk = struct("full", Wk, "bisect", opts.pct_search == "bisect" && ~opts.per_mode && ~opts.return_curve);
+wk = struct("full", Wk, "bisect", opts.pct_search == "bisect" && ~opts.per_mode && ~opts.return_curve, ...
+    "t", sd_t.Wc, "r", sd_r.Wc, "fast", logical(opts.bisect_fast));
 
 % ---- Pairs
 n_pct = numel(opts.pct);
@@ -201,21 +218,20 @@ else
 end
 [~, ~, ch] = unique(ch);
 chunks = accumarray(ch, (1:n_g)', [], @(x) {x});
-keys_c = cellfun(@(x) uh(x, :), chunks, "UniformOutput", false);   % sliced for parfor
-mem_c = cellfun(@(x) members(x), chunks, "UniformOutput", false);
-G = cell(numel(chunks), 1);
+[keys_c, mem_c] = split_chunks(chunks, members, uh, chunk_limit(opts, n_pair));   % sliced for parfor
+G = cell(numel(keys_c), 1);
 if opts.parallel_flag
-    parfor ic = 1:numel(chunks)
+    parfor ic = 1:numel(keys_c)
         G{ic} = run_chunk(sd_h, keys_c{ic}, mem_c{ic}, light, gl, heavy_r, L_light, wk, dg, o);
     end
 else
-    for ic = 1:numel(chunks)
+    for ic = 1:numel(keys_c)
         G{ic} = run_chunk(sd_h, keys_c{ic}, mem_c{ic}, light, gl, heavy_r, L_light, wk, dg, o);
     end
 end
 for ic = 1:numel(G)
     for j = 1:numel(G{ic})
-        ip = members{chunks{ic}(j)};
+        ip = mem_c{ic}{j};
         g = G{ic}{j};
         pct_env(ip, :) = g.q_env;
         worst(ip, :) = g.worst;
@@ -240,6 +256,8 @@ end
 n_interp = 2*ismember(opts.interp, ["quantile", "upper"]);
 R.bias_dB = (4 + n_interp)*dg;                   % 2 bins per table from the slices, 1 per table from interpolation
 R.pct_list = opts.pct;
+R.n_chunks = numel(keys_c);
+R.bisect_fast = logical(opts.bisect_fast);
 R.notes = [
     "Path " + T_tx.name + " (tx) -> " + T_rx.name + " (rx); M.2069-0 Annex 1 random mode (independent pointing)"
     "Envelope over " + n_mp + " mode pairs: at each gain the largest exceedance (bounds any mode mix)"
@@ -251,6 +269,63 @@ end
 end
 
 % =========================================================================
+function [keys_c, mem_c] = split_chunks(chunks, members, uh, m)
+% Chunks of at most m pairs. Each interval's groups are taken in order; a
+% group with more than m pairs is split into pieces of m; pieces of one
+% interval are packed into a chunk while the total stays at most m.
+% keys_c{ic} holds a key row per piece, mem_c{ic} its pair indices.
+% Built-ins considered: mat2cell (needs the piece sizes, same code).
+keys_c = cell(0, 1);
+mem_c = cell(0, 1);
+for i = 1:numel(chunks)
+    gk = zeros(0, 1);                    % group of each piece in this interval
+    pm = cell(0, 1);                     % pairs of each piece
+    for g = chunks{i}'
+        ip = members{g};
+        if ~isfinite(m)
+            gk(end + 1, 1) = g; %#ok<AGROW> few pieces
+            pm{end + 1, 1} = ip; %#ok<AGROW>
+            continue
+        end
+        for s = 1:m:numel(ip)
+            gk(end + 1, 1) = g; %#ok<AGROW>
+            pm{end + 1, 1} = ip(s:min(s + m - 1, numel(ip))); %#ok<AGROW>
+        end
+    end
+    n = cellfun(@numel, pm);
+    k = 1;
+    while k <= numel(pm)
+        e = k;
+        tot = n(k);
+        while e < numel(pm) && tot + n(e + 1) <= m
+            e = e + 1;
+            tot = tot + n(e);
+        end
+        keys_c{end + 1, 1} = uh(gk(k:e), :); %#ok<AGROW>
+        mem_c{end + 1, 1} = pm(k:e); %#ok<AGROW>
+        k = e + 1;
+    end
+end
+end
+
+function m = chunk_limit(opts, n_pair)
+% Pairs per chunk: the option, or automatic (about 4 chunks per pool
+% worker when parallel; no splitting when serial).
+if opts.chunk_pairs > 0
+    m = opts.chunk_pairs;
+elseif opts.parallel_flag
+    p = gcp("nocreate");
+    n_w = 1;
+    if ~isempty(p)
+        n_w = p.NumWorkers;
+    end
+    m = max(1, ceil(n_pair / (4 * n_w)));
+else
+    m = Inf;
+end
+end
+
+% -------------------------------------------------------------------------
 function out = run_chunk(sd_h, keys, mem, light, gl, heavy_r, L_light, wk, dg, opts)
 % Groups of one heavy-side table interval (or a single group).
 pr = [];
@@ -328,7 +403,7 @@ function [q_env, worst, q_mode, curve] = finish_pair(C, k_off, dg, wk, opts)
 % Mode-pair distributions from the tilt-pair convolutions; percentiles,
 % worst mode and the envelope curve. Conv bin c holds (k_off + c - 1)*bin_dB.
 if wk.bisect
-    [q_env, worst, q_mode, curve, ok] = finish_bisect(C, k_off, dg, wk.full, opts);
+    [q_env, worst, q_mode, curve, ok] = finish_bisect(C, k_off, dg, wk, opts);
     if ok
         return
     end
@@ -361,7 +436,7 @@ end
 end
 
 % -------------------------------------------------------------------------
-function [q_env, worst, q_mode, curve, ok] = finish_bisect(C, k_off, dg, Wk, opts)
+function [q_env, worst, q_mode, curve, ok] = finish_bisect(C, k_off, dg, wk, opts)
 % finish_pair by bisection (opts.pct_search = "bisect"). Ec(r, :) is the
 % tail sum of each tilt-pair column above bin r, P(MAG > gain of bin r)
 % for that tilt pair; it is nonincreasing in r because the columns are
@@ -373,6 +448,13 @@ function [q_env, worst, q_mode, curve, ok] = finish_bisect(C, k_off, dg, Wk, opt
 % at a tie); the caller then uses finish_pair's full search.
 % Considered: cumsum of every mode pair over every bin (finish_pair; 45%
 % of the pair time with 216 modes).
+% Fast path (wk.fast): Wk = kron(Wr, Wt), so the exceedance of mode pair
+% row (n - 1)*Mt + m is (Wt*E*Wr')(m, n) with E = reshape(Ec(r, :), nt, nr)
+% (columns are tx-fastest). It decides a step only when over band = 1e-10
+% from the threshold; both sums are of at most nt*nr nonnegative terms
+% below 1, so they differ by under nt*nr*eps (about 1e-13 for 21 tilts a
+% side). Built-ins considered: pagemtimes (one page; same products).
+Wk = wk.full;
 L = size(C, 1);
 s = cumsum(max(C, 0), 1, "reverse");
 Ec = [s(2:end, :); zeros(1, size(C, 2))];
@@ -380,18 +462,39 @@ gain = (k_off + (0:L - 1)')*dg;
 n_pct = numel(opts.pct);
 q_mode = NaN(1, size(Wk, 1), n_pct);
 [q_env, worst] = deal(zeros(1, n_pct));
+curve = [];
 ok = true;
+nt = size(wk.t, 2);
+nr = size(wk.r, 2);
+fast = wk.fast && nt*nr == size(Ec, 2);
+band = 1e-10;
 env = @(r) max(Ec(r, :)*Wk', [], 2);
+    function M = modes(r)                         % every mode pair's exceedance, Mt-by-Mr
+        M = wk.t*reshape(Ec(r, :), nt, nr)*wk.r';
+    end
+    function tf = at_or_below(r, lim)             % env(r) <= lim
+        if fast
+            v = max(modes(r), [], "all");
+            if v <= lim - band
+                tf = true;
+                return
+            elseif v > lim + band
+                tf = false;
+                return
+            end
+        end
+        tf = env(r) <= lim;
+    end
 for j = 1:n_pct
     lim = 1 - opts.pct(j)/100 + 1e-13;
-    if env(1) <= lim
+    if at_or_below(1, lim)
         b = 1;
     else
         lo = 1;                                   % env(lo) > lim
         hi = L;                                   % env(L) = 0 <= lim
         while hi - lo > 1
             mid = floor((lo + hi)/2);
-            if env(mid) <= lim
+            if at_or_below(mid, lim)
                 hi = mid;
             else
                 lo = mid;
@@ -404,14 +507,23 @@ for j = 1:n_pct
         worst(j) = 1;
         continue
     end
-    m = find(Ec(b - 1, :)*Wk' > lim, 1);
+    m = [];
+    if fast
+        M = modes(b - 1);
+        c = find(M(:) > lim - band, 1);           % first mode pair that could be above lim
+        if ~isempty(c) && M(c) > lim + band
+            m = c;                                % surely above, and no earlier one can be
+        end
+    end
+    if isempty(m)
+        m = find(Ec(b - 1, :)*Wk' > lim, 1);
+    end
     if isempty(m)
         ok = false;
         return
     end
     worst(j) = m;
 end
-curve = [];
 end
 
 % -------------------------------------------------------------------------
@@ -739,7 +851,7 @@ function opts = fill_opts(opts)
 d = struct("pct", [50 90 99 99.9 99.99 99.999], "brg_tx_deg", 0, "brg_rx_deg", 0, "tx_modes", strings(1, 0), ...
     "rx_modes", strings(1, 0), "per_mode", false, "return_curve", false, ...
     "interp", "quantile", "parallel_flag", 0, "conv_method", "fft", "el_round_deg", 0, ...
-    "pct_search", "bisect");
+    "pct_search", "bisect", "chunk_pairs", 0, "bisect_fast", true);
 f = fieldnames(d);
 for i = 1:numel(f)
     if ~isfield(opts, f{i})
