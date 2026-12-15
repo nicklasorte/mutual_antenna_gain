@@ -209,13 +209,13 @@ end
 [~, ~, ch] = unique(ch);
 chunks = accumarray(ch, (1:n_g)', [], @(x) {x});
 [keys_c, mem_c] = split_chunks(chunks, members, uh, chunk_limit(opts, n_pair));   % sliced for parfor
-G = cell(numel(chunks), 1);
+G = cell(numel(keys_c), 1);
 if opts.parallel_flag
-    parfor ic = 1:numel(chunks)
+    parfor ic = 1:numel(keys_c)
         G{ic} = run_chunk(sd_h, keys_c{ic}, mem_c{ic}, light, gl, heavy_r, L_light, wk, dg, o);
     end
 else
-    for ic = 1:numel(chunks)
+    for ic = 1:numel(keys_c)
         G{ic} = run_chunk(sd_h, keys_c{ic}, mem_c{ic}, light, gl, heavy_r, L_light, wk, dg, o);
     end
 end
