@@ -1,7 +1,7 @@
 function tests = test_chunk_split_rev1
 %TEST_CHUNK_SPLIT_REV1 Splitting the parallel work of mag_pair_cdf_rev1
-%   into smaller chunks gives the same gains, bit for bit, and spreads one
-%   crowded table interval over several chunks.
+%   into chunks of a set number of pairs (splitting a crowded group's pairs
+%   across chunks) gives the same gains, bit for bit.
 %   WSR-88D to WSR-88D (VCP 212 SAILSx3, made-up angles near 0 deg, as in
 %   a large run where most takeoff angles fall in one grid interval).
 %
@@ -23,23 +23,28 @@ tc.TestData.rx = rx;
 end
 
 function testSplitIsBitIdentical(tc)
+% Chunks of 1 pair split every group; 2 splits each 3-pair group 2 + 1;
+% 7 packs two groups per chunk. Same gains bit for bit in every case.
 d = tc.TestData;
 o = struct("pct", [99 99.99], "el_round_deg", 0);
-R1 = mag_pair_cdf_rev1(d.Tn, d.Tn, d.tx, d.rx, setfield(o, "chunk_groups", Inf)); %#ok<SFLD>
-R2 = mag_pair_cdf_rev1(d.Tn, d.Tn, d.tx, d.rx, setfield(o, "chunk_groups", 1)); %#ok<SFLD>
-R3 = mag_pair_cdf_rev1(d.Tn, d.Tn, d.tx, d.rx, setfield(o, "chunk_groups", 5)); %#ok<SFLD>
-verifyTrue(tc, isequaln(R1.pct, R2.pct), "chunks of 1 group changed the gains");
-verifyTrue(tc, isequaln(R1.pct, R3.pct), "chunks of 5 groups changed the gains");
-verifyEqual(tc, R1.worst_mode, R2.worst_mode);
+R0 = mag_pair_cdf_rev1(d.Tn, d.Tn, d.tx, d.rx, setfield(o, "chunk_pairs", Inf)); %#ok<SFLD>
+for m = [1 2 7]
+    R = mag_pair_cdf_rev1(d.Tn, d.Tn, d.tx, d.rx, setfield(o, "chunk_pairs", m)); %#ok<SFLD>
+    verifyTrue(tc, isequaln(R0.pct, R.pct), sprintf("chunks of %d pairs changed the gains", m));
+    verifyEqual(tc, R0.worst_mode, R.worst_mode);
+end
 end
 
 function testChunkCounts(tc)
-% One interval of 12 groups: Inf -> 1 chunk; 1 -> 12; 5 -> 3 (5, 5, 2)
+% One interval, 12 groups of 3 pairs (36 pairs). Chunk size in pairs:
+% Inf -> 1 chunk; 1 -> 36; 2 -> each group 2 + 1, no packing past 2 -> 24;
+% 5 -> one group per chunk (3 + 3 > 5) -> 12; 7 -> two groups (6) -> 6
 d = tc.TestData;
 o = struct("pct", 99.99);
-verifyEqual(tc, mag_pair_cdf_rev1(d.Tn, d.Tn, d.tx, d.rx, setfield(o, "chunk_groups", Inf)).n_chunks, 1); %#ok<SFLD>
-verifyEqual(tc, mag_pair_cdf_rev1(d.Tn, d.Tn, d.tx, d.rx, setfield(o, "chunk_groups", 1)).n_chunks, 12); %#ok<SFLD>
-verifyEqual(tc, mag_pair_cdf_rev1(d.Tn, d.Tn, d.tx, d.rx, setfield(o, "chunk_groups", 5)).n_chunks, 3); %#ok<SFLD>
+for c = [Inf 1; 1 36; 2 24; 5 12; 7 6]'
+    R = mag_pair_cdf_rev1(d.Tn, d.Tn, d.tx, d.rx, setfield(o, "chunk_pairs", c(1))); %#ok<SFLD>
+    verifyEqual(tc, R.n_chunks, c(2), sprintf("chunk_pairs %g", c(1)));
+end
 end
 
 function testAutoSplitsOnlyInParallel(tc)
