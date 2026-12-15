@@ -57,12 +57,13 @@ function R = mag_pair_cdf_rev1(T_tx, T_rx, el_tx_deg, el_rx_deg, opts)
 %                   error; slower for many tilts; tables made after
 %                   gain_slice_rev1 only)
 %     .parallel_flag 1 runs the pair groups in parfor (default 0)
-%     .chunk_groups most pair groups per parfor chunk. 0 (default):
-%                   automatic, so with parallel_flag there are at least 4
-%                   chunks per pool worker (a large run puts most angles in
-%                   one grid interval, which otherwise runs on one worker);
-%                   one chunk per interval when serial. Same results for any
-%                   value: a chunk only reuses its interval's setup.
+%     .chunk_pairs  most pairs per parfor chunk. 0 (default): automatic,
+%                   so with parallel_flag there are about 4 chunks per pool
+%                   worker (a large run puts most angles in a few cells,
+%                   which otherwise run on one worker); no splitting when
+%                   serial. A large group's pairs are split across chunks;
+%                   each chunk makes that group's slices again. Same results
+%                   for any value: every pair is computed on its own.
 %     .conv_method  "fft" (default: one FFT per slice column, one inverse
 %                   FFT for every tilt pair) | "direct" (conv; same
 %                   results, kept for checks)
@@ -207,9 +208,7 @@ else
 end
 [~, ~, ch] = unique(ch);
 chunks = accumarray(ch, (1:n_g)', [], @(x) {x});
-chunks = split_chunks(chunks, chunk_limit(opts, n_g));
-keys_c = cellfun(@(x) uh(x, :), chunks, "UniformOutput", false);   % sliced for parfor
-mem_c = cellfun(@(x) members(x), chunks, "UniformOutput", false);
+[keys_c, mem_c] = split_chunks(chunks, members, uh, chunk_limit(opts, n_pair));   % sliced for parfor
 G = cell(numel(chunks), 1);
 if opts.parallel_flag
     parfor ic = 1:numel(chunks)
@@ -222,7 +221,7 @@ else
 end
 for ic = 1:numel(G)
     for j = 1:numel(G{ic})
-        ip = members{chunks{ic}(j)};
+        ip = mem_c{ic}{j};
         g = G{ic}{j};
         pct_env(ip, :) = g.q_env;
         worst(ip, :) = g.worst;
@@ -247,7 +246,7 @@ end
 n_interp = 2*ismember(opts.interp, ["quantile", "upper"]);
 R.bias_dB = (4 + n_interp)*dg;                   % 2 bins per table from the slices, 1 per table from interpolation
 R.pct_list = opts.pct;
-R.n_chunks = numel(chunks);
+R.n_chunks = numel(keys_c);
 R.notes = [
     "Path " + T_tx.name + " (tx) -> " + T_rx.name + " (rx); M.2069-0 Annex 1 random mode (independent pointing)"
     "Envelope over " + n_mp + " mode pairs: at each gain the largest exceedance (bounds any mode mix)"
@@ -259,34 +258,57 @@ end
 end
 
 % =========================================================================
-function c = split_chunks(chunks, m)
-% Chunks of at most m groups, in order; groups stay in their interval.
+function [keys_c, mem_c] = split_chunks(chunks, members, uh, m)
+% Chunks of at most m pairs. Each interval's groups are taken in order; a
+% group with more than m pairs is split into pieces of m; pieces of one
+% interval are packed into a chunk while the total stays at most m.
+% keys_c{ic} holds a key row per piece, mem_c{ic} its pair indices.
 % Built-ins considered: mat2cell (needs the piece sizes, same code).
-if ~isfinite(m)
-    c = chunks;
-    return
-end
-c = cell(0, 1);
+keys_c = cell(0, 1);
+mem_c = cell(0, 1);
 for i = 1:numel(chunks)
-    g = chunks{i};
-    for s = 1:m:numel(g)
-        c{end + 1, 1} = g(s:min(s + m - 1, numel(g))); %#ok<AGROW> few chunks
+    gk = zeros(0, 1);                    % group of each piece in this interval
+    pm = cell(0, 1);                     % pairs of each piece
+    for g = chunks{i}'
+        ip = members{g};
+        if ~isfinite(m)
+            gk(end + 1, 1) = g; %#ok<AGROW> few pieces
+            pm{end + 1, 1} = ip; %#ok<AGROW>
+            continue
+        end
+        for s = 1:m:numel(ip)
+            gk(end + 1, 1) = g; %#ok<AGROW>
+            pm{end + 1, 1} = ip(s:min(s + m - 1, numel(ip))); %#ok<AGROW>
+        end
+    end
+    n = cellfun(@numel, pm);
+    k = 1;
+    while k <= numel(pm)
+        e = k;
+        tot = n(k);
+        while e < numel(pm) && tot + n(e + 1) <= m
+            e = e + 1;
+            tot = tot + n(e);
+        end
+        keys_c{end + 1, 1} = uh(gk(k:e), :); %#ok<AGROW>
+        mem_c{end + 1, 1} = pm(k:e); %#ok<AGROW>
+        k = e + 1;
     end
 end
 end
 
-function m = chunk_limit(opts, n_g)
-% Groups per chunk: the option, or automatic (4 chunks per pool worker
-% when parallel; no splitting when serial).
-if opts.chunk_groups > 0
-    m = opts.chunk_groups;
+function m = chunk_limit(opts, n_pair)
+% Pairs per chunk: the option, or automatic (about 4 chunks per pool
+% worker when parallel; no splitting when serial).
+if opts.chunk_pairs > 0
+    m = opts.chunk_pairs;
 elseif opts.parallel_flag
     p = gcp("nocreate");
     n_w = 1;
     if ~isempty(p)
         n_w = p.NumWorkers;
     end
-    m = max(1, ceil(n_g / (4 * n_w)));
+    m = max(1, ceil(n_pair / (4 * n_w)));
 else
     m = Inf;
 end
@@ -781,7 +803,7 @@ function opts = fill_opts(opts)
 d = struct("pct", [50 90 99 99.9 99.99 99.999], "brg_tx_deg", 0, "brg_rx_deg", 0, "tx_modes", strings(1, 0), ...
     "rx_modes", strings(1, 0), "per_mode", false, "return_curve", false, ...
     "interp", "quantile", "parallel_flag", 0, "conv_method", "fft", "el_round_deg", 0, ...
-    "pct_search", "bisect", "chunk_groups", 0);
+    "pct_search", "bisect", "chunk_pairs", 0);
 f = fieldnames(d);
 for i = 1:numel(f)
     if ~isfield(opts, f{i})
