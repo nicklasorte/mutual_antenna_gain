@@ -28,6 +28,30 @@ verifyTrue(tc, isequaln(R0.pct, R1.pct), "percentiles differ");
 verifyEqual(tc, R1.worst_mode, R0.worst_mode, "worst modes differ");
 end
 
+function testNearThresholdSameAsOriginal(tc)
+% Red team RT-01 (December 15, 2026): put the threshold 5e-11 (as a
+% probability) above and below exceedance values the curves actually take,
+% so bisection steps fall inside the 1e-10 band where the original line
+% must decide. The fast path must still give the original's results bit
+% for bit (a sign or bound error in the band guard went unnoticed before).
+d = tc.TestData;
+k = 1:6;
+C = mag_pair_cdf_rev1(d.T, d.T, d.tx(k), d.rx(k), struct("return_curve", true, "pct", 99, "el_round_deg", 0.05));
+ex = [];
+for j = 1:numel(k)
+    e = C.curve{j}.exceed_pct;
+    e = e(e > 0.001 & e < 20);                 % exceedances in the range the percentiles use
+    ex = [ex; e(round(linspace(1, numel(e), min(3, numel(e)))))]; %#ok<AGROW> a few per pair
+end
+pct = unique(100 - [ex - 5e-9; ex + 5e-9])';
+pct = pct(pct > 0 & pct < 100);
+o = struct("pct", pct, "el_round_deg", 0.05);
+R0 = mag_pair_cdf_rev1(d.T, d.T, d.tx(k), d.rx(k), setfield(o, "bisect_fast", false)); %#ok<SFLD>
+R1 = mag_pair_cdf_rev1(d.T, d.T, d.tx(k), d.rx(k), setfield(o, "bisect_fast", true)); %#ok<SFLD>
+verifyTrue(tc, isequaln(R0.pct, R1.pct), "percentiles differ near the threshold");
+verifyEqual(tc, R1.worst_mode, R0.worst_mode, "worst modes differ near the threshold");
+end
+
 function testSameAsFullSearch(tc)
 % Independent path: the full search over every bin (no bisection)
 d = tc.TestData;

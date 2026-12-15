@@ -41,9 +41,15 @@ function testChunkCounts(tc)
 % 5 -> one group per chunk (3 + 3 > 5) -> 12; 7 -> two groups (6) -> 6
 d = tc.TestData;
 o = struct("pct", 99.99);
-for c = [Inf 1; 1 36; 2 24; 5 12; 7 6]'
+% 6 -> two groups fill a chunk exactly (3 + 3 = 6) -> 6 (red team RT-02:
+% "< m" packing would give 12).
+for c = [Inf 1; 1 36; 2 24; 5 12; 6 6; 7 6]'
     R = mag_pair_cdf_rev1(d.Tn, d.Tn, d.tx, d.rx, setfield(o, "chunk_pairs", c(1))); %#ok<SFLD>
     verifyEqual(tc, R.n_chunks, c(2), sprintf("chunk_pairs %g", c(1)));
+    % Every pair in exactly one chunk, none over the limit (red team RT-02:
+    % overlapping pieces computed pairs twice).
+    verifyEqual(tc, sum(R.chunk_sizes), numel(d.tx), sprintf("pairs covered, chunk_pairs %g", c(1)));
+    verifyLessThanOrEqual(tc, max(R.chunk_sizes), c(1), sprintf("chunk size, chunk_pairs %g", c(1)));
 end
 end
 
