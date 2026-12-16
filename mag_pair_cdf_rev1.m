@@ -432,6 +432,9 @@ curve = [];
 if opts.return_curve
     e_env = max(E, [], 2);
     keep = find(e_env > 0, 1, "last");
+    if isempty(keep)
+        keep = 0;               % all probability in the first bin: keep that bin (red team RT-08)
+    end
     keep = min(L, keep + 1);
     curve = table(gain(1:keep), 100*e_env(1:keep), 'VariableNames', ["gain_dBi", "exceed_pct"]);
 end
