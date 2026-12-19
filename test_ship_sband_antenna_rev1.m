@@ -28,15 +28,19 @@ tc.verifyEqual(scan.tilt_deg, 0);
 end
 
 function testSidelobeEnvelope(tc)
-% Peak envelope: beyond the main lobe the gain stays at or below peak +
-% first sidelobe level (28 - 23 = 5 dBi) in azimuth, and far out the
-% combined pattern doesn't go below the floor (28 - 31 = -3 dBi).
+% M.1851-2 peak envelope: the first sidelobe level picks the taper (-23 dB
+% gives n = 1, Table 9), and past the main-lobe break the gain follows a
+% falling mask, not a flat cap. Expected: past the break (1.86 deg for
+% 1.9 deg, n = 1) the azimuth gain never rises with angle, stays at or
+% below peak + the n = 1 break level (28 - 14.4 = 13.6 dBi), and ends on
+% the floor (28 - 31 = -3 dBi) far out.
 ant = ship_sband_antenna_rev1("magnetron");
 p = antenna_prepare_rev1(ant);
-az = 3:0.5:180;
+az = p.az_cut.brk_deg:0.25:180;
 g = arrayfun(@(a) gain_at(p, a, 0), az);
-tc.verifyLessThanOrEqual(max(g), 5 + 1e-6);
-tc.verifyGreaterThanOrEqual(min(g), -3 - 1e-6);
+tc.verifyLessThanOrEqual(g(2:end), g(1:end-1) + 1e-9);
+tc.verifyLessThanOrEqual(max(g), 13.6 + 1e-6);
+tc.verifyEqual(g(end), -3, AbsTol=1e-6);
 end
 
 function testSolidStateAndOverride(tc)

@@ -21,7 +21,10 @@ function [ant, scan] = ship_sband_antenna_rev1(radar_type, opts)
 %   the rate doesn't change the random-phase distribution).
 %
 %   The 3 dB beamwidths and sidelobe levels are M.1460-2 values; the
-%   pattern shape between them is M.1851-2's rectangular aperture.
+%   pattern shape is M.1851-2's rectangular aperture. The first sidelobe
+%   level picks the M.1851-2 taper (Table 9), so past the main lobe the
+%   gain follows the M.1851-2 peak mask down to the floor; it is not a
+%   flat cap at the sidelobe level.
 arguments
     radar_type (1,1) string {mustBeMember(radar_type, ["magnetron", "solid_state"])}
     opts.g_max_dBi double = []
